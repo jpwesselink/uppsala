@@ -85,6 +85,7 @@ impl XsdValidator {
                             ),
                             line: Some(doc.node_line(sel_node)),
                             column: Some(doc.node_column(sel_node)),
+                            type_context: None,
                             element_path: doc.element(sel_node).map(|e| e.name.local_name.to_string()),
                         });
                         multiplicity_error = true;
@@ -115,6 +116,7 @@ impl XsdValidator {
                             ),
                             line: Some(doc.node_line(sel_node)),
                             column: Some(doc.node_column(sel_node)),
+                            type_context: None,
                             element_path: doc
                                 .element(sel_node)
                                 .map(|e| e.name.local_name.to_string()),
@@ -157,6 +159,7 @@ impl XsdValidator {
                         ),
                         line: Some(doc.node_line(sel_node)),
                         column: Some(doc.node_column(sel_node)),
+                        type_context: None,
                         element_path: doc.element(sel_node).map(|e| e.name.local_name.to_string()),
                     });
                 } else {
@@ -228,6 +231,7 @@ impl XsdValidator {
                             ),
                             line: Some(doc.node_line(sel_node)),
                             column: Some(doc.node_column(sel_node)),
+                            type_context: None,
                             element_path: doc.element(sel_node).map(|e| e.name.local_name.to_string()),
                         });
                         all_present = false;
@@ -268,6 +272,7 @@ impl XsdValidator {
                         ),
                         line: Some(doc.node_line(sel_node)),
                         column: Some(doc.node_column(sel_node)),
+                        type_context: None,
                         element_path: doc.element(sel_node).map(|e| e.name.local_name.to_string()),
                     });
                 }

@@ -213,3 +213,69 @@ fn test_simple_content_value_cycle_guard_handles_independent_and_inline_links() 
         );
     }
 }
+
+#[test]
+fn test_type_context_names_the_innermost_complex_type() {
+    let schema_xml = r#"
+    <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:complexType name="InnerType">
+            <xs:sequence>
+                <xs:element name="a" type="xs:string"/>
+            </xs:sequence>
+        </xs:complexType>
+        <xs:complexType name="OuterType">
+            <xs:sequence>
+                <xs:element name="count" type="xs:integer"/>
+                <xs:element name="inner" type="InnerType"/>
+                <xs:element name="anon">
+                    <xs:complexType>
+                        <xs:sequence>
+                            <xs:element name="b" type="xs:string"/>
+                        </xs:sequence>
+                    </xs:complexType>
+                </xs:element>
+            </xs:sequence>
+        </xs:complexType>
+        <xs:element name="root" type="OuterType"/>
+    </xs:schema>
+    "#;
+    // count is not an integer (value error of a simple-typed child: the
+    // parent's type), inner lacks a (InnerType), anon lacks b (anonymous
+    // type: the declaring element's name), and an extra element follows.
+    let doc_xml = "<root><count>x</count><inner/><anon/><extra/></root>";
+
+    let schema = parse(schema_xml).unwrap();
+    let doc = parse(doc_xml).unwrap();
+    let validator = XsdValidator::from_schema(&schema).unwrap();
+    let errors = validator.validate(&doc);
+    let context = |path: &str| {
+        errors
+            .iter()
+            .find(|e| e.element_path.as_deref() == Some(path))
+            .unwrap_or_else(|| panic!("no error at {path}: {errors:?}"))
+            .type_context
+            .clone()
+    };
+    assert_eq!(context("count").as_deref(), Some("OuterType"));
+    assert_eq!(context("a").as_deref(), Some("InnerType"));
+    assert_eq!(context("b").as_deref(), Some("anon"));
+    assert_eq!(context("extra").as_deref(), Some("OuterType"));
+}
+
+#[test]
+fn test_type_context_is_none_outside_complex_types() {
+    let schema_xml = r#"
+    <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:element name="count" type="xs:integer"/>
+    </xs:schema>
+    "#;
+    let schema = parse(schema_xml).unwrap();
+    let doc = parse("<count>x</count>").unwrap();
+    let validator = XsdValidator::from_schema(&schema).unwrap();
+    let errors = validator.validate(&doc);
+    assert!(!errors.is_empty());
+    assert!(
+        errors.iter().all(|e| e.type_context.is_none()),
+        "{errors:?}"
+    );
+}

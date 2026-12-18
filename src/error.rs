@@ -77,6 +77,16 @@ pub struct ValidationError {
     ///
     /// Added by the imferno-patches branch (not in upstream uppsala).
     pub element_path: Option<String>,
+    /// Name of the complex type whose content model, attributes or simple
+    /// content this error belongs to; for an anonymous complex type, the
+    /// local name of the element that declares it. The innermost complex
+    /// type wins: a value error of a simple-typed child element is reported
+    /// against its parent's type, an error inside a complex child element
+    /// against the child's type. `None` when no complex type encloses the
+    /// error (for example a simple-typed root element).
+    ///
+    /// Added by the imferno-patches branch (not in upstream uppsala).
+    pub type_context: Option<String>,
 }
 
 impl fmt::Display for XmlError {
@@ -163,6 +173,7 @@ impl XmlError {
             message: message.into(),
             line: None,
             column: None,
+            type_context: None,
             element_path: None,
         })
     }

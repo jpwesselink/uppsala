@@ -61,6 +61,7 @@ impl XsdValidator {
                     message: "Document has no root element".to_string(),
                     line: None,
                     column: None,
+                    type_context: None,
                     element_path: None,
                 });
                 return errors;
@@ -99,6 +100,7 @@ impl XsdValidator {
                     ),
                     line: Some(doc.node_line(doc_elem)),
                     column: Some(doc.node_column(doc_elem)),
+                    type_context: None,
                     element_path: doc.element(doc_elem).map(|e| e.name.local_name.to_string()),
                 });
             }
@@ -673,6 +675,7 @@ impl XsdValidator {
                 message: format!("Element reference '{}' not found", display),
                 line: Some(doc.node_line(node)),
                 column: Some(doc.node_column(node)),
+                type_context: None,
                 element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
             });
             return;
@@ -687,6 +690,7 @@ impl XsdValidator {
                 ),
                 line: Some(doc.node_line(node)),
                 column: Some(doc.node_column(node)),
+                type_context: None,
                 element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
             });
             return;
@@ -706,6 +710,7 @@ impl XsdValidator {
                         message: "xsi:nil='true' on non-nillable element".to_string(),
                         line: Some(doc.node_line(node)),
                         column: Some(doc.node_column(node)),
+                        type_context: None,
                         element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                     });
                     return;
@@ -720,6 +725,7 @@ impl XsdValidator {
                         message: "Element with xsi:nil='true' must have no content".to_string(),
                         line: Some(doc.node_line(node)),
                         column: Some(doc.node_column(node)),
+                        type_context: None,
                         element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                     });
                 }
@@ -739,6 +745,7 @@ impl XsdValidator {
                                 .to_string(),
                             line: Some(doc.node_line(node)),
                             column: Some(doc.node_column(node)),
+                            type_context: None,
                             element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                         });
                         return;
@@ -755,6 +762,7 @@ impl XsdValidator {
                                 ),
                                 line: Some(doc.node_line(node)),
                                 column: Some(doc.node_column(node)),
+                                type_context: None,
                                 element_path: doc
                                     .element(node)
                                     .map(|e| e.name.local_name.to_string()),
@@ -780,6 +788,7 @@ impl XsdValidator {
                             ),
                             line: Some(doc.node_line(node)),
                             column: Some(doc.node_column(node)),
+                            type_context: None,
                             element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                         });
                         return;
@@ -808,13 +817,16 @@ impl XsdValidator {
                             message: block_msg,
                             line: Some(doc.node_line(node)),
                             column: Some(doc.node_column(node)),
+                            type_context: None,
                             element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                         });
                         return;
                     }
                     match *td {
                         TypeDef::Complex(ct) => {
+                            let start = errors.len();
                             self.validate_complex_content(doc, node, &ct, errors);
+                            set_type_context(errors, start, &ct, doc, node);
                         }
                         TypeDef::Simple(st) => {
                             // Simple type: element must not have child elements
@@ -825,6 +837,7 @@ impl XsdValidator {
                                             .to_string(),
                                     line: Some(doc.node_line(node)),
                                     column: Some(doc.node_column(node)),
+                                    type_context: None,
                                     element_path: doc
                                         .element(node)
                                         .map(|e| e.name.local_name.to_string()),
@@ -841,6 +854,7 @@ impl XsdValidator {
                         message: format!("xsi:type '{}' not found", type_name),
                         line: Some(doc.node_line(node)),
                         column: Some(doc.node_column(node)),
+                        type_context: None,
                         element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                     });
                     return;
@@ -852,7 +866,9 @@ impl XsdValidator {
 
         match type_def {
             Some(TypeDef::Complex(ct)) => {
+                let start = errors.len();
                 self.validate_complex_content(doc, node, ct, errors);
+                set_type_context(errors, start, ct, doc, node);
             }
             Some(TypeDef::Simple(st)) => {
                 // Simple types cannot have child elements
@@ -868,6 +884,7 @@ impl XsdValidator {
                         ),
                         line: Some(doc.node_line(node)),
                         column: Some(doc.node_column(node)),
+                        type_context: None,
                         element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                     });
                 }
@@ -896,6 +913,7 @@ impl XsdValidator {
                                 ),
                                 line: Some(doc.node_line(node)),
                                 column: Some(doc.node_column(node)),
+                                type_context: None,
                                 element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                             });
                             }
@@ -912,6 +930,7 @@ impl XsdValidator {
                             message: format!("Type '{}' not found", display),
                             line: Some(doc.node_line(node)),
                             column: Some(doc.node_column(node)),
+                            type_context: None,
                             element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                         });
                     }
@@ -931,6 +950,7 @@ impl XsdValidator {
                     ),
                     line: Some(doc.node_line(node)),
                     column: Some(doc.node_column(node)),
+                    type_context: None,
                     element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                 });
             }
@@ -1024,6 +1044,7 @@ impl XsdValidator {
                 message: "Complex type derivation cycle detected".to_string(),
                 line: Some(doc.node_line(node)),
                 column: Some(doc.node_column(node)),
+                type_context: None,
                 element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
             });
             return;
@@ -1050,6 +1071,7 @@ impl XsdValidator {
                             message: format!("Required attribute '{}' is missing", display),
                             line: Some(doc.node_line(node)),
                             column: Some(doc.node_column(node)),
+                            type_context: None,
                             element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                         });
                     }
@@ -1118,6 +1140,7 @@ impl XsdValidator {
                             ),
                             line: Some(doc.node_line(node)),
                             column: Some(doc.node_column(node)),
+                            type_context: None,
                             element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                         });
                         continue;
@@ -1154,6 +1177,7 @@ impl XsdValidator {
                                             ),
                                             line: Some(doc.node_line(node)),
                                             column: Some(doc.node_column(node)),
+                                            type_context: None,
                                             element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                                         });
                                     }
@@ -1190,6 +1214,7 @@ impl XsdValidator {
                             ),
                             line: Some(doc.node_line(node)),
                             column: Some(doc.node_column(node)),
+                            type_context: None,
                             element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                         });
                     }
@@ -1220,6 +1245,7 @@ impl XsdValidator {
                                         .to_string(),
                                 line: Some(doc.node_line(child)),
                                 column: Some(doc.node_column(child)),
+                                type_context: None,
                                 element_path: doc.element(child).map(|e| e.name.local_name.to_string()),
                             });
                             break; // report once
@@ -1250,6 +1276,7 @@ impl XsdValidator {
                         ),
                         line: Some(doc.node_line(remaining)),
                         column: Some(doc.node_column(remaining)),
+                        type_context: None,
                         element_path: doc
                             .element(remaining)
                             .map(|e| e.name.local_name.to_string()),
@@ -1266,6 +1293,7 @@ impl XsdValidator {
                         message: "Element should have empty content".to_string(),
                         line: Some(doc.node_line(node)),
                         column: Some(doc.node_column(node)),
+                        type_context: None,
                         element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                     });
                 }
@@ -1279,6 +1307,7 @@ impl XsdValidator {
                                 .to_string(),
                             line: Some(doc.node_line(node)),
                             column: Some(doc.node_column(node)),
+                            type_context: None,
                             element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                         });
                     }
@@ -1304,6 +1333,7 @@ impl XsdValidator {
                             ),
                             line: Some(doc.node_line(remaining)),
                             column: Some(doc.node_column(remaining)),
+                            type_context: None,
                             element_path: doc
                                 .element(remaining)
                                 .map(|e| e.name.local_name.to_string()),
@@ -1331,6 +1361,7 @@ impl XsdValidator {
                             ),
                             line: Some(doc.node_line(remaining)),
                             column: Some(doc.node_column(remaining)),
+                            type_context: None,
                             element_path: doc
                                 .element(remaining)
                                 .map(|e| e.name.local_name.to_string()),
@@ -1410,6 +1441,7 @@ impl XsdValidator {
                         message,
                         line: Some(doc.node_line(node)),
                         column: Some(doc.node_column(node)),
+                        type_context: None,
                         element_path: doc.element(node).map(|e| e.name.local_name.to_string()),
                     });
                 }
@@ -1540,6 +1572,7 @@ impl XsdValidator {
                                 line: Some(doc.node_line(parent)),
                                 column: Some(doc.node_column(parent)),
                                 // The path is the missing element's name, not its parent's.
+                                type_context: None,
                                 element_path: Some(decl.name.to_string()),
                             });
                             break 'outer;
@@ -1628,6 +1661,7 @@ impl XsdValidator {
                                                     ),
                                                     line: Some(doc.node_line(child)),
                                                     column: Some(doc.node_column(child)),
+                                                    type_context: None,
                                                     element_path: doc.element(child).map(|e| e.name.local_name.to_string()),
                                                 });
                                             }
@@ -1654,6 +1688,7 @@ impl XsdValidator {
                                 ),
                                 line: Some(doc.node_line(parent)),
                                 column: Some(doc.node_column(parent)),
+                                type_context: None,
                                 element_path: doc
                                     .element(parent)
                                     .map(|e| e.name.local_name.to_string()),
@@ -1685,6 +1720,7 @@ impl XsdValidator {
                 ),
                 line: Some(doc.node_line(parent)),
                 column: Some(doc.node_column(parent)),
+                type_context: None,
                 element_path: doc.element(parent).map(|e| e.name.local_name.to_string()),
             });
         }
@@ -1725,6 +1761,7 @@ impl XsdValidator {
                         message: "Expected one of the choice alternatives".to_string(),
                         line: Some(doc.node_line(parent)),
                         column: Some(doc.node_column(parent)),
+                        type_context: None,
                         element_path: doc.element(parent).map(|e| e.name.local_name.to_string()),
                     });
                 }
@@ -1815,6 +1852,7 @@ impl XsdValidator {
                                     line: Some(doc.node_line(current_child)),
                                     column: Some(doc.node_column(current_child)),
                                     // The path is the missing element's name, not its parent's.
+                                    type_context: None,
                                     element_path: Some(decl.name.to_string()),
                                 });
                             }
@@ -1929,6 +1967,7 @@ impl XsdValidator {
                                                         ),
                                                         line: Some(doc.node_line(child)),
                                                         column: Some(doc.node_column(child)),
+                                                        type_context: None,
                                                         element_path: doc.element(child).map(|e| e.name.local_name.to_string()),
                                                     });
                                                 }
@@ -1971,6 +2010,7 @@ impl XsdValidator {
                         ),
                         line: Some(doc.node_line(current_child)),
                         column: Some(doc.node_column(current_child)),
+                        type_context: None,
                         element_path: doc
                             .element(current_child)
                             .map(|e| e.name.local_name.to_string()),
@@ -1992,6 +2032,7 @@ impl XsdValidator {
                     message: "Expected one of the choice alternatives".to_string(),
                     line: Some(doc.node_line(parent)),
                     column: Some(doc.node_column(parent)),
+                    type_context: None,
                     element_path: doc.element(parent).map(|e| e.name.local_name.to_string()),
                 });
             }
@@ -2065,6 +2106,7 @@ impl XsdValidator {
                                         ),
                                         line: Some(doc.node_line(child)),
                                         column: Some(doc.node_column(child)),
+                                        type_context: None,
                                         element_path: doc
                                             .element(child)
                                             .map(|e| e.name.local_name.to_string()),
@@ -2114,6 +2156,7 @@ impl XsdValidator {
                                             ),
                                             line: Some(doc.node_line(child)),
                                             column: Some(doc.node_column(child)),
+                                            type_context: None,
                                             element_path: doc.element(child).map(|e| e.name.local_name.to_string()),
                                         });
                                     }
@@ -2133,6 +2176,7 @@ impl XsdValidator {
                         ),
                         line: Some(doc.node_line(child)),
                         column: Some(doc.node_column(child)),
+                        type_context: None,
                         element_path: doc.element(child).map(|e| e.name.local_name.to_string()),
                     });
                 }
@@ -2151,6 +2195,7 @@ impl XsdValidator {
                         line: Some(doc.node_line(parent)),
                         column: Some(doc.node_column(parent)),
                         // The path is the missing element's name, not its parent's.
+                        type_context: None,
                         element_path: Some(decl.name.to_string()),
                     });
                 }
@@ -2354,6 +2399,31 @@ impl XsdValidator {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Set `type_context` on the errors from `start` on that have none: the
+/// name of complex type `ct`, or for an anonymous type the local name of
+/// the element `node` that declares it. Errors already tagged by an inner
+/// complex type keep their context (the innermost type wins).
+fn set_type_context(
+    errors: &mut [ValidationError],
+    start: usize,
+    ct: &ComplexTypeDef,
+    doc: &Document,
+    node: NodeId,
+) {
+    let Some(name) = ct
+        .name
+        .clone()
+        .or_else(|| doc.element(node).map(|e| e.name.local_name.to_string()))
+    else {
+        return;
+    };
+    for err in errors.iter_mut().skip(start) {
+        if err.type_context.is_none() {
+            err.type_context = Some(name.clone());
         }
     }
 }
