@@ -559,6 +559,7 @@ pub(super) fn parse_complex_type(
                     }
                 }
                 "simpleContent" | "complexContent" => {
+                    let is_complex_content = child_elem.name.local_name == "complexContent";
                     // Handle extension/restriction
                     for grandchild in doc.children(child) {
                         if let Some(NodeKind::Element(gc_elem)) = doc.node_kind(grandchild) {
@@ -589,6 +590,7 @@ pub(super) fn parse_complex_type(
                                     }
                                     // Parse attributes and anyAttribute within extension/restriction
                                     let mut local_wildcard: Option<AttributeWildcard> = None;
+                                    let mut has_particles = false;
                                     for gc_child in doc.children(grandchild) {
                                         if let Some(NodeKind::Element(gc_child_elem)) =
                                             doc.node_kind(gc_child)
@@ -616,6 +618,7 @@ pub(super) fn parse_complex_type(
                                                     ));
                                                 }
                                                 "sequence" => {
+                                                    has_particles = true;
                                                     let min_occ = gc_child_elem
                                                         .get_attribute("minOccurs")
                                                         .and_then(|s| s.parse().ok())
@@ -645,6 +648,7 @@ pub(super) fn parse_complex_type(
                                                     );
                                                 }
                                                 "choice" => {
+                                                    has_particles = true;
                                                     let min_occ = gc_child_elem
                                                         .get_attribute("minOccurs")
                                                         .and_then(|s| s.parse().ok())
@@ -700,8 +704,39 @@ pub(super) fn parse_complex_type(
                                                         }
                                                     }
                                                 }
+                                                // Not modelled here; keep the
+                                                // content reference to the base.
+                                                "all" | "group" => has_particles = true,
                                                 _ => {}
                                             }
+                                        }
+                                    }
+                                    if is_complex_content && !has_particles {
+                                        // Structures §3.4.2, complex content: with
+                                        // no particles of its own, a restriction
+                                        // has empty content and an extension the
+                                        // content type of its base. Empty content
+                                        // on an extension makes the validator take
+                                        // the base's (see `content_type_owner`).
+                                        // An extension of xs:anyType keeps its
+                                        // reference to anyType, which allows any
+                                        // content.
+                                        if !is_extension || base_type.is_some() {
+                                            content = ContentModel::Empty;
+                                        }
+                                    } else if !is_complex_content && !is_extension {
+                                        // Structures §3.4.2, simple content: a
+                                        // restriction's value type is its
+                                        // <simpleType> child, if it has one,
+                                        // restricted further by the facets next
+                                        // to it.
+                                        if let Some(value_type) = simple_content_value_type(
+                                            doc,
+                                            grandchild,
+                                            schema_target_ns,
+                                        )? {
+                                            content =
+                                                ContentModel::SimpleContent(Box::new(value_type));
                                         }
                                     }
                                     // For extension: wildcard is union of base + derived
@@ -741,6 +776,46 @@ pub(super) fn parse_complex_type(
         group_ref,
         attribute_group_refs,
     }))
+}
+
+/// The value type of a simpleContent `restriction` given by its
+/// `<simpleType>` child: a facet-free restriction of a named type is that
+/// type, anything else the inline type with the restriction's own facets
+/// added. `None` without a `<simpleType>` child.
+fn simple_content_value_type(
+    doc: &Document,
+    restriction: NodeId,
+    schema_target_ns: &Option<String>,
+) -> XmlResult<Option<TypeRef>> {
+    let Some(st_node) = xs_simple_type_child(doc, restriction) else {
+        return Ok(None);
+    };
+    let direct = parse_facets(doc, restriction);
+    if direct.is_empty() {
+        let inner = doc.children(st_node).into_iter().find(|&c| {
+            doc.element(c)
+                .is_some_and(|e| e.name.local_name != "annotation")
+        });
+        if let Some(inner) = inner {
+            let e = doc.element(inner).expect("an element");
+            let only_annotations = doc.children(inner).into_iter().all(|c| {
+                doc.element(c)
+                    .is_none_or(|ce| ce.name.local_name == "annotation")
+            });
+            if e.name.local_name == "restriction" && only_annotations {
+                if let Some(base) = e.get_attribute("base") {
+                    return resolve_type_name(doc, inner, base, schema_target_ns).map(Some);
+                }
+            }
+        }
+    }
+    match parse_simple_type(doc, st_node)? {
+        TypeDef::Simple(mut st) => {
+            st.facets.extend(direct);
+            Ok(Some(TypeRef::Inline(Box::new(TypeDef::Simple(st)))))
+        }
+        TypeDef::Complex(_) => Ok(None),
+    }
 }
 
 /// Parse an `xs:anyAttribute` element into an `AttributeWildcard`.
@@ -1285,6 +1360,72 @@ fn parse_attribute_decl(
     })
 }
 
+/// The constraining facets of an `<xs:restriction>` element.
+fn parse_facets(doc: &Document, restriction: NodeId) -> Vec<Facet> {
+    let mut facets = Vec::new();
+    for facet_child in doc.children(restriction) {
+        if let Some(NodeKind::Element(facet_elem)) = doc.node_kind(facet_child) {
+            let value = facet_elem.get_attribute("value").unwrap_or("").to_string();
+
+            match facet_elem.name.local_name.as_ref() {
+                "minLength" => {
+                    if let Ok(n) = value.parse() {
+                        facets.push(Facet::MinLength(n));
+                    }
+                }
+                "maxLength" => {
+                    if let Ok(n) = value.parse() {
+                        facets.push(Facet::MaxLength(n));
+                    }
+                }
+                "length" => {
+                    if let Ok(n) = value.parse() {
+                        facets.push(Facet::Length(n));
+                    }
+                }
+                "pattern" => {
+                    facets.push(Facet::Pattern(value));
+                }
+                "enumeration" => {
+                    // Collect all enumerations
+                    if let Some(Facet::Enumeration(ref mut vals)) = facets
+                        .iter_mut()
+                        .find(|f| matches!(f, Facet::Enumeration(_)))
+                    {
+                        vals.push(value);
+                    } else {
+                        facets.push(Facet::Enumeration(vec![value]));
+                    }
+                }
+                "minInclusive" => facets.push(Facet::MinInclusive(value)),
+                "maxInclusive" => facets.push(Facet::MaxInclusive(value)),
+                "minExclusive" => facets.push(Facet::MinExclusive(value)),
+                "maxExclusive" => facets.push(Facet::MaxExclusive(value)),
+                "totalDigits" => {
+                    if let Ok(n) = value.parse() {
+                        facets.push(Facet::TotalDigits(n));
+                    }
+                }
+                "fractionDigits" => {
+                    if let Ok(n) = value.parse() {
+                        facets.push(Facet::FractionDigits(n));
+                    }
+                }
+                "whiteSpace" => {
+                    facets.push(Facet::WhiteSpace(match value.as_str() {
+                        "preserve" => WhiteSpaceHandling::Preserve,
+                        "replace" => WhiteSpaceHandling::Replace,
+                        "collapse" => WhiteSpaceHandling::Collapse,
+                        _ => WhiteSpaceHandling::Preserve,
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+    facets
+}
+
 /// Parse an `<xs:simpleType>` declaration into a `TypeDef::Simple`.
 ///
 /// Handles:
@@ -1305,6 +1446,7 @@ pub(super) fn parse_simple_type(doc: &Document, node: NodeId) -> XmlResult<TypeD
     let mut is_list = false;
     let mut item_type = None;
     let mut item_type_local: Option<String> = None;
+    let mut item_facets = Vec::new();
     // Store the non-builtin base type local name for later resolution
     let mut base_type_local: Option<String> = None;
 
@@ -1324,6 +1466,18 @@ pub(super) fn parse_simple_type(doc: &Document, node: NodeId) -> XmlResult<TypeD
                         // User-defined item type — store name for later resolution
                         item_type = Some(BuiltInType::String);
                         item_type_local = Some(local.to_string());
+                    }
+                } else if let Some(item_node) = xs_simple_type_child(doc, child) {
+                    // An anonymous item type (Structures §3.14.2): its items
+                    // are valid against it, facets included.
+                    if let Ok(TypeDef::Simple(item_st)) = parse_simple_type(doc, item_node) {
+                        item_type = Some(item_st.base);
+                        item_facets = item_st.facets;
+                        // A named base of the item type, without facets of
+                        // its own, is resolved like an itemType reference.
+                        if item_facets.is_empty() {
+                            item_type_local = item_st._base_type_local;
+                        }
                     }
                 }
             } else if child_elem.name.local_name == "restriction" {
@@ -1368,88 +1522,18 @@ pub(super) fn parse_simple_type(doc: &Document, node: NodeId) -> XmlResult<TypeD
                     }
                 } else {
                     // No base attribute — check for inline <simpleType> child as base type
-                    for inner_child in doc.children(child) {
-                        if let Some(NodeKind::Element(inner_elem)) = doc.node_kind(inner_child) {
-                            let inner_is_xs = inner_elem.name.namespace_uri.as_deref()
-                                == Some(XS_NAMESPACE)
-                                || inner_elem.name.prefix.as_deref() == Some("xs")
-                                || inner_elem.name.prefix.as_deref() == Some("xsd");
-                            if inner_is_xs && inner_elem.name.local_name == "simpleType" {
-                                if let Ok(TypeDef::Simple(inner_st)) =
-                                    parse_simple_type(doc, inner_child)
-                                {
-                                    base = inner_st.base;
-                                    is_list = inner_st.is_list;
-                                    item_type = inner_st.item_type;
-                                    item_type_local = inner_st._item_type_local.clone();
-                                }
-                                break;
-                            }
+                    if let Some(inner_child) = xs_simple_type_child(doc, child) {
+                        if let Ok(TypeDef::Simple(inner_st)) = parse_simple_type(doc, inner_child) {
+                            base = inner_st.base;
+                            is_list = inner_st.is_list;
+                            item_type = inner_st.item_type;
+                            item_type_local = inner_st._item_type_local;
+                            item_facets = inner_st.item_facets;
                         }
                     }
                 }
 
-                // Parse facets
-                for facet_child in doc.children(child) {
-                    if let Some(NodeKind::Element(facet_elem)) = doc.node_kind(facet_child) {
-                        let value = facet_elem.get_attribute("value").unwrap_or("").to_string();
-
-                        match facet_elem.name.local_name.as_ref() {
-                            "minLength" => {
-                                if let Ok(n) = value.parse() {
-                                    facets.push(Facet::MinLength(n));
-                                }
-                            }
-                            "maxLength" => {
-                                if let Ok(n) = value.parse() {
-                                    facets.push(Facet::MaxLength(n));
-                                }
-                            }
-                            "length" => {
-                                if let Ok(n) = value.parse() {
-                                    facets.push(Facet::Length(n));
-                                }
-                            }
-                            "pattern" => {
-                                facets.push(Facet::Pattern(value));
-                            }
-                            "enumeration" => {
-                                // Collect all enumerations
-                                if let Some(Facet::Enumeration(ref mut vals)) = facets
-                                    .iter_mut()
-                                    .find(|f| matches!(f, Facet::Enumeration(_)))
-                                {
-                                    vals.push(value);
-                                } else {
-                                    facets.push(Facet::Enumeration(vec![value]));
-                                }
-                            }
-                            "minInclusive" => facets.push(Facet::MinInclusive(value)),
-                            "maxInclusive" => facets.push(Facet::MaxInclusive(value)),
-                            "minExclusive" => facets.push(Facet::MinExclusive(value)),
-                            "maxExclusive" => facets.push(Facet::MaxExclusive(value)),
-                            "totalDigits" => {
-                                if let Ok(n) = value.parse() {
-                                    facets.push(Facet::TotalDigits(n));
-                                }
-                            }
-                            "fractionDigits" => {
-                                if let Ok(n) = value.parse() {
-                                    facets.push(Facet::FractionDigits(n));
-                                }
-                            }
-                            "whiteSpace" => {
-                                facets.push(Facet::WhiteSpace(match value.as_str() {
-                                    "preserve" => WhiteSpaceHandling::Preserve,
-                                    "replace" => WhiteSpaceHandling::Replace,
-                                    "collapse" => WhiteSpaceHandling::Collapse,
-                                    _ => WhiteSpaceHandling::Preserve,
-                                }));
-                            }
-                            _ => {}
-                        }
-                    }
-                }
+                facets.extend(parse_facets(doc, child));
             }
         }
     }
@@ -1460,8 +1544,20 @@ pub(super) fn parse_simple_type(doc: &Document, node: NodeId) -> XmlResult<TypeD
         facets,
         is_list,
         item_type,
-        item_facets: Vec::new(),
+        item_facets,
         _base_type_local: base_type_local,
         _item_type_local: item_type_local,
     }))
+}
+
+/// The first `<xs:simpleType>` child of `node`, if any.
+fn xs_simple_type_child(doc: &Document, node: NodeId) -> Option<NodeId> {
+    doc.children(node).into_iter().find(|&c| {
+        doc.element(c).is_some_and(|e| {
+            let is_xs = e.name.namespace_uri.as_deref() == Some(XS_NAMESPACE)
+                || e.name.prefix.as_deref() == Some("xs")
+                || e.name.prefix.as_deref() == Some("xsd");
+            is_xs && e.name.local_name == "simpleType"
+        })
+    })
 }

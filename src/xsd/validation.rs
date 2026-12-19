@@ -624,6 +624,31 @@ impl XsdValidator {
         }
     }
 
+    /// The type whose content type `ct` has: `ct` itself, or, for a
+    /// complexContent extension without particles of its own (parsed as
+    /// `ContentModel::Empty`), the nearest base along the extension chain
+    /// that declares content (Structures §3.4.2, complex content: the
+    /// {content type} of such an extension is that of its base).
+    fn content_type_owner<'a>(&'a self, ct: &'a ComplexTypeDef) -> &'a ComplexTypeDef {
+        let mut current = ct;
+        let mut seen = HashSet::new();
+        while current.derived_by_extension == Some(true)
+            && matches!(current.content, ContentModel::Empty)
+        {
+            let Some(base_key) = &current.base_type else {
+                break;
+            };
+            if !seen.insert(base_key) {
+                break;
+            }
+            match self.types.get(base_key) {
+                Some(TypeDef::Complex(base)) => current = base,
+                _ => break,
+            }
+        }
+        current
+    }
+
     fn has_complex_derivation_cycle(&self, ct: &ComplexTypeDef) -> bool {
         let mut seen = HashSet::new();
         let mut current = ct;
@@ -1222,7 +1247,9 @@ impl XsdValidator {
             }
         }
 
-        // Validate content model
+        // Validate content model. A complexContent extension without
+        // particles of its own has the content type of its base.
+        let ct = self.content_type_owner(ct);
         let child_elements: Vec<NodeId> = doc
             .children(node)
             .into_iter()
