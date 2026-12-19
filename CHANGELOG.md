@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Accept a `simpleContent` restriction with an inline `<simpleType>` when its
+  base is mixed and emptiable, such as `xs:anyType` or an extension of it. The
+  inline type, restricted by the sibling facets, is the value type. A
+  restriction of a simple content base with an inline type is still rejected.
+
 ## [0.12.4] - 2026-12-17
 
 ### Added

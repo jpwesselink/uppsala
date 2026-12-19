@@ -395,9 +395,6 @@ pub(super) fn check_document(
                     return Err(error("missing base"));
                 }
                 if kind == "restriction" && parent == "simpleContent" {
-                    if has("simpleType") {
-                        return Err(error("unsupported inline simpleContent restriction type"));
-                    }
                     check_facets(&children)?;
                 }
             }

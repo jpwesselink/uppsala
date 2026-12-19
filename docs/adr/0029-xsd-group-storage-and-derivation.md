@@ -43,10 +43,11 @@ inherits the lax child wildcard from anyType must assess known children.
 
 [Structures sections 3.16.2.1 and 3.4.6.2](../../specs/xmlschema11-1.html)
 permit `final="extension"` on a simple type. Reject an extension of that
-type during schema construction. Within the supported subset, a simple
-content restriction needs a complex base with simple content. The mixed,
-emptiable base case requires an inline simple type, which the schema
-reader already rejects as unsupported.
+type during schema construction. A simple content restriction needs a complex
+base with simple content, or a mixed, emptiable base and an inline simple
+type. That inline type, restricted by the sibling facets, is the value type.
+An inline type in a restriction of a simple content base is still rejected,
+because its derivation from the base value type is not checked.
 
 An inline empty sequence can leave an all group unchanged. A non-disabled
 reference to a named empty sequence still maps to a particle. Combining it

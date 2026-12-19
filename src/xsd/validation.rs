@@ -852,8 +852,27 @@ impl XsdValidator {
         attr_undo: &mut Vec<AttrUndoEntry<'t>>,
     ) -> crate::error::XmlResult<ComplexTypeCache> {
         let content_kind = Self::derive_content_kind(ct, base);
+        // The parser stores the <simpleType> of a simpleContent restriction
+        // inline. Its base must be mixed and emptiable (§3.4.2, src-ct 2).
+        let inline_value = ct.explicit_simple_content
+            && matches!(&ct.content, ContentModel::SimpleContent(tr) if matches!(**tr, TypeRef::Inline(_)));
         if let Some((parent, cache)) = base {
-            if ct.explicit_simple_content && cache.content_kind != ContentKind::Simple {
+            if inline_value {
+                if cache.content_kind == ContentKind::Simple {
+                    // Type Derivation OK (Simple) against the base's value
+                    // type is not checked yet.
+                    return Err(XmlError::validation(
+                        "unsupported inline simpleContent restriction of a simple content base",
+                    ));
+                }
+                if cache.content_kind != ContentKind::Mixed
+                    || !Self::content_emptiable(parent, cache)
+                {
+                    return Err(XmlError::validation(
+                        "simpleContent restriction requires a base with simple content or a mixed, emptiable base",
+                    ));
+                }
+            } else if ct.explicit_simple_content && cache.content_kind != ContentKind::Simple {
                 return Err(XmlError::validation(
                     "simpleContent requires a base with simple content",
                 ));
@@ -879,7 +898,11 @@ impl XsdValidator {
                     }
                 }
             }
-        } else if ct.explicit_simple_content && ct.derived_by_extension == Some(false) {
+        } else if ct.explicit_simple_content
+            && ct.derived_by_extension == Some(false)
+            && !(inline_value && ct.base_type.is_none())
+        {
+            // xs:anyType, the only built-in complex base, is mixed and emptiable.
             return Err(XmlError::validation(
                 "simpleContent restriction requires a complex base with simple content",
             ));
@@ -1660,13 +1683,16 @@ impl XsdValidator {
                 ),
                 TypeDef::Complex(ct) => (
                     ct.derived_by_extension == Some(true),
-                    match &ct.content {
-                        ContentModel::SimpleContent(tr) => tr.as_ref().clone(),
-                        _ => ct
-                            .base_type
-                            .clone()
-                            .map(|(ns, n)| TypeRef::Named(ns, n))
-                            .unwrap_or(TypeRef::BuiltIn(BuiltInType::AnyType)),
+                    // A simpleContent restriction can hold an inline value
+                    // type, so prefer the named base.
+                    match (&ct.base_type, &ct.content) {
+                        (Some((ns, n)), _) => TypeRef::Named(ns.clone(), n.clone()),
+                        (None, ContentModel::SimpleContent(tr))
+                            if !matches!(**tr, TypeRef::Inline(_)) =>
+                        {
+                            tr.as_ref().clone()
+                        }
+                        (None, _) => TypeRef::BuiltIn(BuiltInType::AnyType),
                     },
                 ),
             };

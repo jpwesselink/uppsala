@@ -617,12 +617,19 @@ impl XsdValidator {
         ct: &'a ComplexTypeDef,
         rules: &NamedRules<'a>,
     ) -> XmlResult<Rules<'a>> {
-        let mut state = ct
-            .base_type
-            .as_ref()
-            .and_then(|k| rules.get(k))
-            .cloned()
-            .unwrap_or_default();
+        // The restriction's facets restrict its inline value type (§3.4.2).
+        let mut state = match &ct.content {
+            ContentModel::SimpleContent(tr) => match tr.as_ref() {
+                TypeRef::Inline(td) => match td.as_ref() {
+                    TypeDef::Simple(st) => Some(self.check_simple_facets(doc, node, st, rules)?),
+                    TypeDef::Complex(_) => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+        .or_else(|| ct.base_type.as_ref().and_then(|k| rules.get(k)).cloned())
+        .unwrap_or_default();
         if !ct.simple_facets.is_empty() {
             let ContentModel::SimpleContent(base) = &ct.content else {
                 return Err(invalid("simpleContent"));

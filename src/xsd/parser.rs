@@ -765,6 +765,14 @@ pub(super) fn parse_complex_type(
                                             {
                                                 return Err(XmlError::validation("simpleContent extension requires a simple value base"));
                                             }
+                                            // Of the built-in types only anyType is a
+                                            // complex base (src-ct 2.1).
+                                            if explicit_simple_content
+                                                && !is_extension
+                                                && !matches!(bt, BuiltInType::AnyType)
+                                            {
+                                                return Err(XmlError::validation("simpleContent restriction requires a complex base with simple content"));
+                                            }
                                         }
                                         if let TypeRef::Named(ns, ln) = &base_ref {
                                             base_type = Some((ns.clone(), ln.clone()));
@@ -791,6 +799,23 @@ pub(super) fn parse_complex_type(
                                             parse_simple_type(doc, child)?
                                         {
                                             simple_facets = value.facets;
+                                        }
+                                        // Those facets restrict the inline
+                                        // <simpleType>, if any, instead of the
+                                        // base's value type.
+                                        if let Some(id) =
+                                            doc.children_iter(grandchild).find(|&id| {
+                                                doc.element(id).is_some_and(|e| {
+                                                    is_xs_element(e)
+                                                        && e.name.local_name == "simpleType"
+                                                })
+                                            })
+                                        {
+                                            content = ContentModel::SimpleContent(Box::new(
+                                                TypeRef::Inline(std::sync::Arc::new(
+                                                    parse_simple_type(doc, id)?,
+                                                )),
+                                            ));
                                         }
                                     }
                                     // Parse attributes and anyAttribute within extension/restriction
